@@ -15,6 +15,7 @@
 #import "apfs.h"
 #import "vfs.h"
 #import "sbx.h"
+#import "usbprobe.h"
 #import "IconServices.h"
 #import "rc.h"
 #import "MarketplaceEnablerPort.h"

@@ -376,6 +376,13 @@ struct ContentView: View {
                 mgr.panic()
             })
             
+            Button("USB Probe", action: {
+                mgr.logmsg("\n[usbprobe] button tapped")
+                DispatchQueue.global(qos: .userInitiated).async {
+                    usbprobe_run()
+                }
+            })
+            
             if isdebugged() {
                 Button("Detach Debugger", action: {
                     exit(0)
