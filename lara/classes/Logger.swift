@@ -339,6 +339,7 @@ class Logger: ObservableObject {
     private let mustkeepPrefixes = [
         "[terminus]", "[libkrw]", "(offs)", "(ds)", "[run]", "[remote]",
         "[lifecycle]", "[unblacklist]", "[mte_fix]", "(sbx)", "(rc)",
+        "[usbprobe]",
     ]
 
     private func shouldignore(_ message: String) -> Bool {
