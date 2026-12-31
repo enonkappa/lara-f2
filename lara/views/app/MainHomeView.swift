@@ -344,6 +344,17 @@ struct MainHomeView: View {
                         .padding(.vertical, 6)
                 }
                 .laraGlassProminentButton(tint: LaraTheme.danger)
+                Button {
+                    mgr.logmsg("\n[usbprobe] button tapped")
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        usbprobe_run()
+                    }
+                } label: {
+                    Label("USB Probe", systemImage: "cable.connector")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .laraGlassButton()
             }
             .transition(.opacity.combined(with: .move(edge: .bottom)))
         case .failed:
