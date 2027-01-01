@@ -1283,6 +1283,9 @@ static int darwin_get_active_config_descriptor(struct libusb_device *dev, void *
   return darwin_get_config_descriptor (dev, (UInt8)config_index, buffer, len);
 }
 
+static uint8_t g_darwin_cfg_cache[4096];
+static uint32_t g_darwin_cfg_cache_len = 0;
+
 static int darwin_get_config_descriptor(struct libusb_device *dev, uint8_t config_index, void *buffer, size_t len) {
   struct darwin_cached_device *priv = DARWIN_CACHED_DEVICE(dev);
   IOUSBConfigurationDescriptorPtr desc;
@@ -1291,6 +1294,12 @@ static int darwin_get_config_descriptor(struct libusb_device *dev, uint8_t confi
 
   if (!priv || !priv->device)
     return LIBUSB_ERROR_OTHER;
+
+  if (config_index == 0 && g_darwin_cfg_cache_len >= 9) {
+    size_t n = len < g_darwin_cfg_cache_len ? len : g_darwin_cfg_cache_len;
+    memcpy(buffer, g_darwin_cfg_cache, n);
+    return (int)n;
+  }
 
   kresult = (*priv->device)->GetConfigurationDescriptorPtr (priv->device, config_index, &desc);
   fprintf(stdout, "[usbprobe] lusb: get_config idx=%u ptr_kr=0x%08x\n",
@@ -1304,27 +1313,55 @@ static int darwin_get_config_descriptor(struct libusb_device *dev, uint8_t confi
     memmove (buffer, desc, len);
     ret = LIBUSB_SUCCESS;
   } else {
-    /* iOS fallback: open the device and read GET_DESCRIPTOR(CONFIGURATION). */
+    /* iOS fallback: open once, read the 9-byte header, then the full config
+       descriptor in the same open session and cache it for the second call. */
     bool opened = ((*priv->device)->USBDeviceOpenSeize(priv->device) == kIOReturnSuccess);
+    uint8_t hdr[9];
     IOUSBDevRequestTO req;
     memset(&req, 0, sizeof(req));
     req.bmRequestType = USBmakebmRequestType(kUSBIn, kUSBStandard, kUSBDevice);
     req.bRequest = kUSBRqGetDescriptor;
     req.wValue = (UInt16)(2 << 8);
     req.wIndex = 0;
-    req.wLength = (UInt16)(len > 0xFFFF ? 0xFFFF : len);
-    req.pData = buffer;
-    req.noDataTimeout = 20;
-    req.completionTimeout = 100;
+    req.wLength = 9;
+    req.pData = hdr;
+    req.noDataTimeout = 1000;
+    req.completionTimeout = 1000;
+    memset(hdr, 0, sizeof(hdr));
     kresult = (*priv->device)->DeviceRequestTO(priv->device, &req);
-    fprintf(stdout, "[usbprobe] lusb: get_config fallback open=%d kr=0x%08x done=%u len=%zu\n",
-            opened ? 1 : 0, (unsigned)kresult, (unsigned)req.wLenDone, len);
+    fprintf(stdout, "[usbprobe] lusb: get_config hdr open=%d kr=0x%08x done=%u\n",
+            opened ? 1 : 0, (unsigned)kresult, (unsigned)req.wLenDone);
     fflush(stdout);
+    if (opened && (kresult == kIOReturnSuccess || kresult == kIOReturnOverrun) && req.wLenDone >= 9) {
+      uint32_t total = (uint32_t)hdr[2] | ((uint32_t)hdr[3] << 8);
+      if (total < 9) total = 9;
+      if (total > sizeof(g_darwin_cfg_cache)) total = sizeof(g_darwin_cfg_cache);
+      memset(&req, 0, sizeof(req));
+      req.bmRequestType = USBmakebmRequestType(kUSBIn, kUSBStandard, kUSBDevice);
+      req.bRequest = kUSBRqGetDescriptor;
+      req.wValue = (UInt16)(2 << 8);
+      req.wIndex = 0;
+      req.wLength = (UInt16)total;
+      req.pData = g_darwin_cfg_cache;
+      req.noDataTimeout = 1000;
+      req.completionTimeout = 1000;
+      kresult = (*priv->device)->DeviceRequestTO(priv->device, &req);
+      fprintf(stdout, "[usbprobe] lusb: get_config full kr=0x%08x done=%u total=%u\n",
+              (unsigned)kresult, (unsigned)req.wLenDone, (unsigned)total);
+      fflush(stdout);
+      if ((kresult == kIOReturnSuccess || kresult == kIOReturnOverrun) && req.wLenDone >= 9) {
+        g_darwin_cfg_cache_len = req.wLenDone;
+        if (opened)
+          (void)(*priv->device)->USBDeviceClose(priv->device);
+        {
+          size_t n = len < g_darwin_cfg_cache_len ? len : g_darwin_cfg_cache_len;
+          memcpy(buffer, g_darwin_cfg_cache, n);
+          return (int)n;
+        }
+      }
+    }
     if (opened)
       (void)(*priv->device)->USBDeviceClose(priv->device);
-    if ((kresult == kIOReturnSuccess || kresult == kIOReturnOverrun) && req.wLenDone >= 9) {
-      return (int)req.wLenDone;
-    }
     ret = darwin_to_libusb(kresult == kIOReturnSuccess ? kIOReturnError : kresult);
   }
 
