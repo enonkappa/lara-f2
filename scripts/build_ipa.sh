@@ -10,6 +10,16 @@ echo
 /bin/bash scripts/build_uvc_libs.sh
 
 XCODEBUILD_LOG="$PWD/build/xcodebuild.log"
+dump_build_errors() {
+  rc=$?
+  if [ $rc -ne 0 ] && [ -f "$XCODEBUILD_LOG" ]; then
+    echo "=== xcodebuild errors ==="
+    grep -nE "error:|fatal error|note:" "$XCODEBUILD_LOG" | tail -60 || true
+    echo "=== xcodebuild log tail ==="
+    tail -100 "$XCODEBUILD_LOG" || true
+  fi
+}
+trap dump_build_errors EXIT
 XCODEBUILD_CMD=(
   xcodebuild
   -project lara.xcodeproj
