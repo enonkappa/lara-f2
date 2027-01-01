@@ -2349,7 +2349,7 @@ static const struct libusb_interface_descriptor *get_interface_descriptor_by_num
   return NULL;
 }
 
-static int get_endpoints (struct libusb_device_handle *dev_handle, uint8_t iface) {
+static int get_endpoints (struct libusb_device_handle *dev_handle, uint8_t iface, int alt_override) {
   struct darwin_device_handle_priv *priv = (struct darwin_device_handle_priv *)usbi_get_device_handle_priv(dev_handle);
 
   /* current interface */
@@ -2361,6 +2361,43 @@ static int get_endpoints (struct libusb_device_handle *dev_handle, uint8_t iface
 
   usbi_dbg (ctx, "building table of endpoints.");
 
+#if defined(TARGET_OS_OSX) && !TARGET_OS_OSX
+  /* iOS: the legacy IOUSBLib interface plugin caches fNumEndpoints from
+     IORegistry properties, which our sandbox denies. Build the endpoint /
+     pipeRef table from the configuration descriptor we already fetched. */
+  {
+    uint8_t alt_setting = (alt_override >= 0) ? (uint8_t)alt_override : 0;
+    struct libusb_config_descriptor *config = NULL;
+    rc = libusb_get_config_descriptor(dev_handle->dev, 0, &config);
+    if (rc != LIBUSB_SUCCESS) {
+      fprintf(stdout, "[usbprobe] lusb: get_endpoints cfg fail rc=%d\n", rc);
+      fflush(stdout);
+      return rc;
+    }
+    const struct libusb_interface_descriptor *if_desc =
+      get_interface_descriptor_by_number(dev_handle, config, iface, alt_setting);
+    if (!if_desc) {
+      libusb_free_config_descriptor(config);
+      fprintf(stdout, "[usbprobe] lusb: get_endpoints no if_desc iface=%u alt=%u\n",
+              (unsigned)iface, (unsigned)alt_setting);
+      fflush(stdout);
+      return LIBUSB_ERROR_NOT_FOUND;
+    }
+    numep = if_desc->bNumEndpoints;
+    if (numep > USB_MAXENDPOINTS)
+      numep = USB_MAXENDPOINTS;
+    for (UInt8 i = 0; i < numep; i++) {
+      cInterface->endpoint_addrs[i] = if_desc->endpoint[i].bEndpointAddress;
+    }
+    cInterface->num_endpoints = numep;
+    fprintf(stdout, "[usbprobe] lusb: get_endpoints iface=%u alt=%u numep=%u ep0=0x%02x\n",
+            (unsigned)iface, (unsigned)alt_setting, (unsigned)numep,
+            numep ? (unsigned)cInterface->endpoint_addrs[0] : 0u);
+    fflush(stdout);
+    libusb_free_config_descriptor(config);
+    return LIBUSB_SUCCESS;
+  }
+#else
   /* retrieve the total number of endpoints on this interface */
   kresult = (*IOINTERFACE(cInterface))->GetNumEndpoints(IOINTERFACE(cInterface), &numep);
   if (kresult != kIOReturnSuccess) {
@@ -2412,6 +2449,7 @@ static int get_endpoints (struct libusb_device_handle *dev_handle, uint8_t iface
   cInterface->num_endpoints = numep;
 
   return LIBUSB_SUCCESS;
+#endif
 }
 
 /* must be called while holding dev_handle->lock: the core holds it around
@@ -2506,7 +2544,7 @@ static int darwin_claim_interface(struct libusb_device_handle *dev_handle, uint8
   }
 
   /* update list of endpoints */
-  ret = get_endpoints (dev_handle, iface);
+  ret = get_endpoints (dev_handle, iface, -1);
   if (ret) {
     /* this should not happen */
     darwin_release_interface (dev_handle, iface);
@@ -2632,7 +2670,7 @@ static int darwin_set_interface_altsetting_locked(struct libusb_device_handle *d
   kresult = (*IOINTERFACE(cInterface))->SetAlternateInterface (IOINTERFACE(cInterface), altsetting);
   if (kresult == kIOReturnSuccess) {
     /* update the list of endpoints */
-    ret = get_endpoints (dev_handle, iface);
+    ret = get_endpoints (dev_handle, iface, (int)altsetting);
     if (ret) {
       /* this should not happen */
       darwin_release_interface (dev_handle, iface);
