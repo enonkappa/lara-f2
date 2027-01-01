@@ -3579,6 +3579,13 @@ static int darwin_reload_device (struct libusb_device_handle *dev_handle) EXCLUD
 
 /* must be called while holding dev_handle->lock and dpriv->lock */
 static int darwin_detach_kernel_driver_locked (struct libusb_device_handle *dev_handle, uint8_t interface) REQUIRES(dev_handle->lock) {
+#if defined(TARGET_OS_OSX) && !TARGET_OS_OSX
+  UNUSED(dev_handle);
+  UNUSED(interface);
+  /* iOS: no kernel driver to detach, and IOServiceAuthorize does not exist.
+     The user-client open is authorized by our injected sandbox exception. */
+  return LIBUSB_SUCCESS;
+#else
   UNUSED(interface);
   struct darwin_cached_device *dpriv = DARWIN_CACHED_DEVICE(dev_handle->dev);
   IOReturn kresult;
@@ -3626,6 +3633,7 @@ static int darwin_detach_kernel_driver_locked (struct libusb_device_handle *dev_
   }
   dpriv->capture_count++;
   return LIBUSB_SUCCESS;
+#endif
 }
 
 static int darwin_detach_kernel_driver (struct libusb_device_handle *dev_handle, uint8_t interface) EXCLUDES(dev_handle->lock) {
@@ -3648,6 +3656,11 @@ static int darwin_detach_kernel_driver (struct libusb_device_handle *dev_handle,
 
 /* must be called while holding dev_handle->lock and dpriv->lock */
 static int darwin_attach_kernel_driver_locked (struct libusb_device_handle *dev_handle, uint8_t interface) REQUIRES(dev_handle->lock) {
+#if defined(TARGET_OS_OSX) && !TARGET_OS_OSX
+  UNUSED(dev_handle);
+  UNUSED(interface);
+  return LIBUSB_SUCCESS;
+#else
   UNUSED(interface);
   struct darwin_cached_device *dpriv = DARWIN_CACHED_DEVICE(dev_handle->dev);
 
@@ -3664,6 +3677,7 @@ static int darwin_attach_kernel_driver_locked (struct libusb_device_handle *dev_
 
   /* reset device to attach kernel drivers */
   return darwin_reenumerate_device (dev_handle, false);
+#endif
 }
 
 static int darwin_attach_kernel_driver (struct libusb_device_handle *dev_handle, uint8_t interface) EXCLUDES(dev_handle->lock) {
