@@ -1421,6 +1421,39 @@ static enum libusb_error darwin_cache_device_descriptor (struct libusb_context *
   (*device)->GetDeviceProduct (device, &idProduct);
   (*device)->GetDeviceVendor (device, &idVendor);
 
+#if defined(TARGET_OS_OSX) && !TARGET_OS_OSX
+  /* iOS: IORegistry property reads are sandbox-denied, and opening the
+     device/doing a control transfer during scan can tear down the composite
+     interface nubs. Synthesize a minimal descriptor from the plugin getters. */
+  {
+    IOUSBDeviceDescriptor *idesc = &dev->dev_descriptor;
+    UInt16 bcdDevice = 0;
+    UInt8 nconf = 0;
+    memset(idesc, 0, sizeof(*idesc));
+    idesc->bLength = LIBUSB_DT_DEVICE_SIZE;
+    idesc->bDescriptorType = LIBUSB_DT_DEVICE;
+    idesc->bcdUSB = libusb_cpu_to_le16(0x0200);
+    idesc->bMaxPacketSize0 = 64;
+    idesc->bDeviceClass = bDeviceClass;
+    (*device)->GetDeviceSubClass (device, &idesc->bDeviceSubClass);
+    (*device)->GetDeviceProtocol (device, &idesc->bDeviceProtocol);
+    idesc->idVendor = libusb_cpu_to_le16(idVendor);
+    idesc->idProduct = libusb_cpu_to_le16(idProduct);
+    (*device)->GetDeviceReleaseNumber (device, &bcdDevice);
+    idesc->bcdDevice = libusb_cpu_to_le16(bcdDevice);
+    (*device)->USBGetManufacturerStringIndex (device, &idesc->iManufacturer);
+    (*device)->USBGetProductStringIndex (device, &idesc->iProduct);
+    (*device)->USBGetSerialNumberStringIndex (device, &idesc->iSerialNumber);
+    (*device)->GetNumberOfConfigurations (device, &nconf);
+    idesc->bNumConfigurations = nconf ? nconf : 1;
+    dev->can_enumerate = 1;
+    fprintf(stdout, "[usbprobe] lusb: ios synth desc idV=%04x idP=%04x class=%02x nconf=%u\n",
+            (unsigned)idVendor, (unsigned)idProduct, (unsigned)bDeviceClass, (unsigned)idesc->bNumConfigurations);
+    fflush(stdout);
+    return LIBUSB_SUCCESS;
+  }
+#endif
+
   /* Try synthesize a device descriptor from OS cached values.
      If anything fails, fall back to requesting descriptor from device. */
   do {
@@ -1780,6 +1813,8 @@ static enum libusb_error process_new_device (struct libusb_context *ctx, struct 
     /* check current active configuration (and cache the first configuration value--
        which may be used by claim_interface) */
     ret = darwin_check_configuration (ctx, cached_device);
+    fprintf(stdout, "[usbprobe] lusb: check_configuration ret=%d\n", (int)ret);
+    fflush(stdout);
     if (ret)
       break;
 
@@ -1863,6 +1898,8 @@ static enum libusb_error process_new_device (struct libusb_context *ctx, struct 
     }
 
     ret = usbi_sanitize_device (dev);
+    fprintf(stdout, "[usbprobe] lusb: sanitize ret=%d speed=%d\n", (int)ret, (int)dev->speed);
+    fflush(stdout);
     if (ret < 0)
       break;
 
@@ -1870,6 +1907,9 @@ static enum libusb_error process_new_device (struct libusb_context *ctx, struct 
               dev->port_number, (void *) dev->parent_dev, priv->dev->sys_path);
 
   } while (0);
+
+  fprintf(stdout, "[usbprobe] lusb: process_new_device end ret=%d reused=%d\n", (int)ret, (int)reused);
+  fflush(stdout);
 
   /* a device found by its old session id is already in this context's device
      list; connecting it again would corrupt the list (list_add of an
@@ -1898,6 +1938,9 @@ static enum libusb_error darwin_scan_devices(struct libusb_context *ctx) {
 
   while ((service = IOIteratorNext (deviceIterator))) {
     ret = darwin_get_cached_device (ctx, service, &cached_device, &old_session_id);
+    fprintf(stdout, "[usbprobe] lusb: scan cached ret=%d can=%d\n", ret,
+            (ret >= 0 && cached_device) ? cached_device->can_enumerate : -1);
+    fflush(stdout);
     assert((ret >= 0) ? (cached_device != NULL) : true);
     if (ret >= 0 && cached_device->can_enumerate) {
       (void) process_new_device (ctx, cached_device, old_session_id);
