@@ -1293,15 +1293,41 @@ static int darwin_get_config_descriptor(struct libusb_device *dev, uint8_t confi
     return LIBUSB_ERROR_OTHER;
 
   kresult = (*priv->device)->GetConfigurationDescriptorPtr (priv->device, config_index, &desc);
+  fprintf(stdout, "[usbprobe] lusb: get_config idx=%u ptr_kr=0x%08x\n",
+          (unsigned)config_index, (unsigned)kresult);
+  fflush(stdout);
   if (kresult == kIOReturnSuccess) {
     /* copy descriptor */
     if (libusb_le16_to_cpu(desc->wTotalLength) < len)
       len = libusb_le16_to_cpu(desc->wTotalLength);
 
     memmove (buffer, desc, len);
+    ret = LIBUSB_SUCCESS;
+  } else {
+    /* iOS fallback: open the device and read GET_DESCRIPTOR(CONFIGURATION). */
+    bool opened = ((*priv->device)->USBDeviceOpenSeize(priv->device) == kIOReturnSuccess);
+    IOUSBDevRequestTO req;
+    memset(&req, 0, sizeof(req));
+    req.bmRequestType = USBmakebmRequestType(kUSBIn, kUSBStandard, kUSBDevice);
+    req.bRequest = kUSBRqGetDescriptor;
+    req.wValue = (UInt16)(2 << 8);
+    req.wIndex = 0;
+    req.wLength = (UInt16)(len > 0xFFFF ? 0xFFFF : len);
+    req.pData = buffer;
+    req.noDataTimeout = 20;
+    req.completionTimeout = 100;
+    kresult = (*priv->device)->DeviceRequestTO(priv->device, &req);
+    fprintf(stdout, "[usbprobe] lusb: get_config fallback open=%d kr=0x%08x done=%u len=%zu\n",
+            opened ? 1 : 0, (unsigned)kresult, (unsigned)req.wLenDone, len);
+    fflush(stdout);
+    if (opened)
+      (void)(*priv->device)->USBDeviceClose(priv->device);
+    if ((kresult == kIOReturnSuccess || kresult == kIOReturnOverrun) && req.wLenDone >= 9) {
+      return (int)req.wLenDone;
+    }
+    ret = darwin_to_libusb(kresult == kIOReturnSuccess ? kIOReturnError : kresult);
   }
 
-  ret = darwin_to_libusb (kresult);
   if (ret != LIBUSB_SUCCESS)
     return ret;
 
