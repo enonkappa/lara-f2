@@ -1550,7 +1550,9 @@ static enum libusb_error darwin_cache_device_descriptor (struct libusb_context *
   }
 
   /* catch buggy hubs (which appear to be virtual). Apple's own USB prober has problems with these devices. */
-  if (libusb_le16_to_cpu (dev->dev_descriptor.idProduct) != idProduct) {
+  /* iOS: GetDeviceProduct may return 0 for IOUSBHostDevice before the
+     device is open; trust the descriptor we just fetched instead. */
+  if (idProduct != 0 && libusb_le16_to_cpu (dev->dev_descriptor.idProduct) != idProduct) {
     /* not a valid device */
     usbi_warn (NULL, "idProduct from iokit (%04x) does not match idProduct in descriptor (%04x). skipping device",
                idProduct, libusb_le16_to_cpu (dev->dev_descriptor.idProduct));
