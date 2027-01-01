@@ -535,7 +535,7 @@
 				LIBRARY_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/lara/lib",
-					"$(SRCROOT)/vendor/uvc/lib",
+					"$(SRCROOT)/build/uvc-libs",
 				);
 				OTHER_LDFLAGS = (
 					"$(inherited)",
@@ -545,7 +545,6 @@
 					"CoreFoundation",
 					"-lcompression",
 					"-luvc",
-					"-ljpeg",
 					"-lusb-1.0",
 				);
 				MARKETING_VERSION = 2.2.0;
@@ -600,7 +599,7 @@
 				LIBRARY_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/lara/lib",
-					"$(SRCROOT)/vendor/uvc/lib",
+					"$(SRCROOT)/build/uvc-libs",
 				);
 				OTHER_LDFLAGS = (
 					"$(inherited)",
@@ -610,7 +609,6 @@
 					"CoreFoundation",
 					"-lcompression",
 					"-luvc",
-					"-ljpeg",
 					"-lusb-1.0",
 				);
 				MARKETING_VERSION = 2.2.0;

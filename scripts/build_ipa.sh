@@ -7,6 +7,8 @@ mkdir -p build
 echo "Build Started!"
 echo
 
+/bin/bash scripts/build_uvc_libs.sh
+
 XCODEBUILD_LOG="$PWD/build/xcodebuild.log"
 XCODEBUILD_CMD=(
   xcodebuild

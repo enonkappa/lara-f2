@@ -7,7 +7,17 @@ extern "C" {
 
 #include <stdio.h> // FILE
 #include <stdint.h>
+#ifdef _MSC_VER
+/* struct timeval: from winsock.h, which windows.h includes (as libusb.h does) unless
+ * WIN32_LEAN_AND_MEAN. struct timespec: time.h. */
+#include <windows.h>
+#ifdef WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#endif
+#include <time.h>
+#else
 #include <sys/time.h>
+#endif
 #include <libuvc/libuvc_config.h>
 
 struct libusb_context;
@@ -85,6 +95,12 @@ enum uvc_frame_format {
   UVC_FRAME_FORMAT_SBGGR8,
   /** YUV420: NV12 */
   UVC_FRAME_FORMAT_NV12,
+  /** YUV: P010 */
+  UVC_FRAME_FORMAT_P010,
+  /** YUV420: I420 (planar Y, U, V) */
+  UVC_FRAME_FORMAT_I420,
+  /** YUV420: NV21 */
+  UVC_FRAME_FORMAT_NV21,
   /** Number of formats understood */
   UVC_FRAME_FORMAT_COUNT,
 };
@@ -236,9 +252,25 @@ enum uvc_req_code {
   UVC_GET_DEF = 0x87
 };
 
+/** Device power mode (UVC 1.5, 4.2.1.1, bDevicePowerMode D3..0) */
 enum uvc_device_power_mode {
-  UVC_VC_VIDEO_POWER_MODE_FULL = 0x000b,
-  UVC_VC_VIDEO_POWER_MODE_DEVICE_DEPENDENT = 0x001b,
+  UVC_VC_VIDEO_POWER_MODE_FULL = 0x00,
+  UVC_VC_VIDEO_POWER_MODE_DEVICE_DEPENDENT = 0x01,
+};
+
+/** Fields of bDevicePowerMode (UVC 1.5, 4.2.1.1), as returned by
+ * uvc_get_power_mode_bitmap(). D7..4 are read-only. */
+enum uvc_device_power_mode_bitmap {
+  /** D3..0: the power mode, an enum uvc_device_power_mode */
+  UVC_VC_VIDEO_POWER_MODE_MASK = 0x0f,
+  /** D4: the device supports UVC_VC_VIDEO_POWER_MODE_DEVICE_DEPENDENT */
+  UVC_VC_VIDEO_POWER_MODE_DEVICE_DEPENDENT_SUPPORTED = 0x10,
+  /** D5: the device uses power supplied by USB */
+  UVC_VC_VIDEO_POWER_SOURCE_USB = 0x20,
+  /** D6: the device uses power supplied by a battery */
+  UVC_VC_VIDEO_POWER_SOURCE_BATTERY = 0x40,
+  /** D7: the device uses power supplied by AC */
+  UVC_VC_VIDEO_POWER_SOURCE_AC = 0x80,
 };
 
 /** Camera terminal control selector (A.9.4) */
@@ -408,6 +440,9 @@ enum uvc_status_attribute {
   UVC_STATUS_ATTRIBUTE_VALUE_CHANGE = 0x00,
   UVC_STATUS_ATTRIBUTE_INFO_CHANGE = 0x01,
   UVC_STATUS_ATTRIBUTE_FAILURE_CHANGE = 0x02,
+  UVC_STATUS_ATTRIBUTE_MIN_CHANGE = 0x03,
+  UVC_STATUS_ATTRIBUTE_MAX_CHANGE = 0x04,
+  /** Reserved bAttribute value reported by the device */
   UVC_STATUS_ATTRIBUTE_UNKNOWN = 0xff
 };
 
@@ -437,8 +472,10 @@ typedef struct uvc_device_descriptor {
   uint16_t idVendor;
   /** Product ID */
   uint16_t idProduct;
-  /** UVC compliance level, e.g. 0x0100 (1.0), 0x0110 */
-  uint16_t bcdUVC;
+  /** Reserved; was bcdUVC, which was never populated (always read 0).
+   * Kept to preserve the layout of the fields below.
+   * Use uvc_get_spec_version() on an open handle instead. */
+  uint16_t reserved;
   /** Serial number (null if unavailable) */
   const char *serialNumber;
   /** Device-reported manufacturer name (or null) */
@@ -463,7 +500,8 @@ typedef struct uvc_frame {
   enum uvc_frame_format frame_format;
   /** Number of bytes per horizontal line (undefined for compressed format) */
   size_t step;
-  /** Frame number (may skip, but is strictly monotonically increasing) */
+  /** Frame number, counted from 1 again on every uvc_stream_start(). Within
+   * one run it is strictly increasing, but may skip */
   uint32_t sequence;
   /** Estimate of system time when the device started capturing the image */
   struct timeval capture_time;
@@ -485,7 +523,19 @@ typedef struct uvc_frame {
   size_t metadata_bytes;
 } uvc_frame_t;
 
+/** Stream setup flag: if the stream ends without being stopped, e.g. because
+ * the camera was unplugged, call the callback one last time, with a NULL frame.
+ *
+ * The stream must still be stopped or closed then, but not from inside the
+ * callback: stopping waits for the callback to return.
+ * @ingroup streaming
+ */
+#define UVC_STREAM_NOTIFY_LOSS 0x02
+
 /** A callback function to handle incoming assembled UVC frames
+ *
+ * If the stream was started with UVC_STREAM_NOTIFY_LOSS, @p frame is NULL in
+ * the last call after the stream ended without being stopped.
  * @ingroup streaming
  */
 typedef void(uvc_frame_callback_t)(struct uvc_frame *frame, void *user_ptr);
@@ -529,6 +579,7 @@ typedef struct uvc_still_ctrl {
 
 uvc_error_t uvc_init(uvc_context_t **ctx, struct libusb_context *usb_ctx);
 void uvc_exit(uvc_context_t *ctx);
+uvc_error_t uvc_set_num_transfer_bufs(uvc_context_t *ctx, int num_bufs);
 
 uvc_error_t uvc_get_device_list(
     uvc_context_t *ctx,
@@ -586,6 +637,7 @@ const uvc_output_terminal_t *uvc_get_output_terminals(uvc_device_handle_t *devh)
 const uvc_selector_unit_t *uvc_get_selector_units(uvc_device_handle_t *devh);
 const uvc_processing_unit_t *uvc_get_processing_units(uvc_device_handle_t *devh);
 const uvc_extension_unit_t *uvc_get_extension_units(uvc_device_handle_t *devh);
+uint16_t uvc_get_spec_version(uvc_device_handle_t *devh);
 
 uvc_error_t uvc_get_stream_ctrl_format_size(
     uvc_device_handle_t *devh,
@@ -594,6 +646,12 @@ uvc_error_t uvc_get_stream_ctrl_format_size(
     int width, int height,
     int fps
     );
+
+uvc_error_t uvc_get_stream_ctrl_frame_desc(
+    uvc_device_handle_t *devh,
+    uvc_stream_ctrl_t *ctrl,
+    const uvc_frame_desc_t *frame,
+    uint32_t interval);
 
 uvc_error_t uvc_get_still_ctrl_format_size(
     uvc_device_handle_t *devh,
@@ -606,6 +664,8 @@ uvc_error_t uvc_trigger_still(
     uvc_still_ctrl_t *still_ctrl);
 
 const uvc_format_desc_t *uvc_get_format_descs(uvc_device_handle_t* );
+
+enum uvc_frame_format uvc_frame_format_for_guid(uint8_t guid[16]);
 
 uvc_error_t uvc_probe_stream_ctrl(
     uvc_device_handle_t *devh,
@@ -632,6 +692,7 @@ void uvc_stop_streaming(uvc_device_handle_t *devh);
 
 uvc_error_t uvc_stream_open_ctrl(uvc_device_handle_t *devh, uvc_stream_handle_t **strmh, uvc_stream_ctrl_t *ctrl);
 uvc_error_t uvc_stream_ctrl(uvc_stream_handle_t *strmh, uvc_stream_ctrl_t *ctrl);
+uvc_error_t uvc_stream_get_current_ctrl(uvc_stream_handle_t *strmh, uvc_stream_ctrl_t *ctrl);
 uvc_error_t uvc_stream_start(uvc_stream_handle_t *strmh,
     uvc_frame_callback_t *cb,
     void *user_ptr,
@@ -652,6 +713,7 @@ int uvc_get_ctrl(uvc_device_handle_t *devh, uint8_t unit, uint8_t ctrl, void *da
 int uvc_set_ctrl(uvc_device_handle_t *devh, uint8_t unit, uint8_t ctrl, void *data, int len);
 
 uvc_error_t uvc_get_power_mode(uvc_device_handle_t *devh, enum uvc_device_power_mode *mode, enum uvc_req_code req_code);
+uvc_error_t uvc_get_power_mode_bitmap(uvc_device_handle_t *devh, uint8_t *bitmap, enum uvc_req_code req_code);
 uvc_error_t uvc_set_power_mode(uvc_device_handle_t *devh, enum uvc_device_power_mode mode);
 
 /* AUTO-GENERATED control accessors! Update them with the output of `ctrl-gen.py decl`. */
@@ -798,6 +860,7 @@ uvc_error_t uvc_yuyv2y(uvc_frame_t *in, uvc_frame_t *out);
 uvc_error_t uvc_yuyv2uv(uvc_frame_t *in, uvc_frame_t *out);
 
 #ifdef LIBUVC_HAS_JPEG
+uvc_error_t uvc_mjpeg2bgr(uvc_frame_t *in, uvc_frame_t *out);
 uvc_error_t uvc_mjpeg2rgb(uvc_frame_t *in, uvc_frame_t *out);
 uvc_error_t uvc_mjpeg2gray(uvc_frame_t *in, uvc_frame_t *out);
 #endif

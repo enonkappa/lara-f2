@@ -14,10 +14,11 @@
 #include <libusb.h>
 #include "utlist.h"
 
-/** Converts an unaligned four-byte little-endian integer into an int32 */
-#define DW_TO_INT(p) ((p)[0] | ((p)[1] << 8) | ((p)[2] << 16) | ((p)[3] << 24))
-/** Converts an unaligned two-byte little-endian integer into an int16 */
-#define SW_TO_SHORT(p) ((p)[0] | ((p)[1] << 8))
+/** Converts an unaligned four-byte little-endian integer into a uint32 */
+#define DW_TO_UINT32(p) ((uint32_t)(p)[0] | ((uint32_t)(p)[1] << 8) | \
+                         ((uint32_t)(p)[2] << 16) | ((uint32_t)(p)[3] << 24))
+/** Converts an unaligned two-byte little-endian integer into a uint16 */
+#define SW_TO_SHORT(p) ((uint16_t)((p)[0] | ((p)[1] << 8)))
 /** Converts an int16 into an unaligned two-byte little-endian integer */
 #define SHORT_TO_SW(s, p) \
   (p)[0] = (s); \
@@ -63,16 +64,11 @@
 #define UVC_EXIT_VOID() fprintf(stderr, "[%s:%d] end %s\n", basename(__FILE__), __LINE__, __FUNCTION__)
 #endif
 #else
-#define UVC_DEBUG(format, ...)
-#define UVC_ENTER()
-#define UVC_EXIT_VOID()
-#define UVC_EXIT(code)
+#define UVC_DEBUG(format, ...) do {} while (0)
+#define UVC_ENTER() do {} while (0)
+#define UVC_EXIT_VOID() do {} while (0)
+#define UVC_EXIT(code) do {} while (0)
 #endif
-
-/* http://stackoverflow.com/questions/19452971/array-size-macro-that-rejects-pointers */
-#define IS_INDEXABLE(arg) (sizeof(arg[0]))
-#define IS_ARRAY(arg) (IS_INDEXABLE(arg) && (((void *) &arg) == ((void *) arg)))
-#define ARRAYSIZE(arr) (sizeof(arr) / (IS_ARRAY(arr) ? sizeof(arr[0]) : 0))
 
 /** Video interface subclass code (A.2) */
 enum uvc_int_subclass_code {
@@ -95,7 +91,8 @@ enum uvc_vc_desc_subtype {
   UVC_VC_OUTPUT_TERMINAL = 0x03,
   UVC_VC_SELECTOR_UNIT = 0x04,
   UVC_VC_PROCESSING_UNIT = 0x05,
-  UVC_VC_EXTENSION_UNIT = 0x06
+  UVC_VC_EXTENSION_UNIT = 0x06,
+  UVC_VC_ENCODING_UNIT = 0x07
 };
 
 /** UVC endpoint descriptor subtype (A.7) */
@@ -221,7 +218,7 @@ typedef struct uvc_device_info {
   transfers. A better approach may be to make the transfer thread FIFO
   scheduled (if we have root).
   Default number of transfer buffers can be overwritten by defining
-  this macro.
+  this macro, and at run time with uvc_set_num_transfer_bufs().
  */
 #ifndef LIBUVC_NUM_TRANSFER_BUFS
 #if defined(__APPLE__) && defined(__MACH__)
@@ -229,6 +226,30 @@ typedef struct uvc_device_info {
 #else
 #define LIBUVC_NUM_TRANSFER_BUFS 100
 #endif
+#endif
+
+/*
+  Maximum number of isochronous packets per transfer. Each transfer is
+  submitted as a single usbfs URB. Some Android devices reject large ones:
+  with a high-bandwidth endpoint (e.g. 3072 bytes per packet), 32 packets
+  (96 KB) makes libusb_submit_transfer fail with ENOMEM (errno=12), while
+  8 packets works. The exact kernel limit is not understood. Lowering this
+  value costs more transfer completions per second. Some MediaTek MUSB
+  controllers need 4 or fewer.
+  See https://github.com/libuvc/libuvc/issues/299 and
+  https://github.com/libuvc/libuvc/issues/326.
+  Can be overridden by defining this macro.
+ */
+#ifndef LIBUVC_PACKETS_PER_TRANSFER_MAX
+#define LIBUVC_PACKETS_PER_TRANSFER_MAX 32
+#endif
+
+#if LIBUVC_PACKETS_PER_TRANSFER_MAX < 1
+#error "LIBUVC_PACKETS_PER_TRANSFER_MAX must be at least 1"
+#endif
+
+#if LIBUVC_NUM_TRANSFER_BUFS < 1
+#error "LIBUVC_NUM_TRANSFER_BUFS must be at least 1"
 #endif
 
 #define LIBUVC_XFER_META_BUF_SIZE ( 4 * 1024 )
@@ -240,6 +261,12 @@ struct uvc_stream_handle {
 
   /** if true, stream is running (streaming video to host) */
   uint8_t running;
+  /** Set if a running stream has no transfer left, so no frame can follow */
+  uint8_t lost;
+  /** Whether to tell user_cb about that (UVC_STREAM_NOTIFY_LOSS) */
+  uint8_t notify_loss;
+  /** Set if the next start must commit cur_ctrl again, see uvc_stream_stop() */
+  uint8_t commit_next;
   /** Current control block */
   struct uvc_stream_ctrl cur_ctrl;
 
@@ -257,8 +284,11 @@ struct uvc_stream_handle {
   uint32_t last_polled_seq;
   uvc_frame_callback_t *user_cb;
   void *user_ptr;
-  struct libusb_transfer *transfers[LIBUVC_NUM_TRANSFER_BUFS];
-  uint8_t *transfer_bufs[LIBUVC_NUM_TRANSFER_BUFS];
+  /** Number of entries in transfers[] and transfer_bufs[], taken from the
+   * context when the stream is opened. */
+  int num_transfer_bufs;
+  struct libusb_transfer **transfers;
+  uint8_t **transfer_bufs;
   struct uvc_frame frame;
   enum uvc_frame_format frame_format;
   struct timespec capture_time_finished;
@@ -280,6 +310,12 @@ struct uvc_device_handle {
   struct uvc_device_info *info;
   struct libusb_transfer *status_xfer;
   uint8_t status_buf[32];
+  /** Held to resubmit status_xfer, and to stop it in uvc_close() */
+  pthread_mutex_t status_mutex;
+  /** Set by uvc_close(): status_xfer must not be resubmitted */
+  int status_closing;
+  /** Set once status_xfer is no longer submitted, nor will be again */
+  int status_stopped;
   /** Function to call when we receive status updates from the camera */
   uvc_status_callback_t *status_cb;
   void *status_user_ptr;
@@ -303,6 +339,9 @@ struct uvc_context {
   uvc_device_handle_t *open_devices;
   pthread_t handler_thread;
   int kill_handler_thread;
+  /** Number of transfers each stream opened afterwards queues. Defaults to
+   * LIBUVC_NUM_TRANSFER_BUFS; see uvc_set_num_transfer_bufs(). */
+  int num_transfer_bufs;
 };
 
 uvc_error_t uvc_query_stream_ctrl(
@@ -312,6 +351,8 @@ uvc_error_t uvc_query_stream_ctrl(
     enum uvc_req_code req);
 
 void uvc_start_handler_thread(uvc_context_t *ctx);
+const struct libusb_interface *uvc_find_interface(
+    const struct libusb_config_descriptor *config, int interface_number);
 uvc_error_t uvc_claim_if(uvc_device_handle_t *devh, int idx);
 uvc_error_t uvc_release_if(uvc_device_handle_t *devh, int idx);
 
