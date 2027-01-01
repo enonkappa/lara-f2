@@ -517,6 +517,7 @@
 					"$(inherited)",
 					"$(SRCROOT)/lara",
 					"$(SRCROOT)/lara/kexploit",
+					"$(SRCROOT)/vendor/uvc/include",
 				);
 				INFOPLIST_FILE = lara/Info.plist;
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
@@ -534,12 +535,18 @@
 				LIBRARY_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/lara/lib",
+					"$(SRCROOT)/vendor/uvc/lib",
 				);
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",
 					"IOKit",
+					"-framework",
+					"CoreFoundation",
 					"-lcompression",
+					"-luvc",
+					"-ljpeg",
+					"-lusb-1.0",
 				);
 				MARKETING_VERSION = 2.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.roooot.lara;
@@ -575,6 +582,7 @@
 					"$(inherited)",
 					"$(SRCROOT)/lara",
 					"$(SRCROOT)/lara/kexploit",
+					"$(SRCROOT)/vendor/uvc/include",
 				);
 				INFOPLIST_FILE = lara/Info.plist;
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
@@ -592,12 +600,18 @@
 				LIBRARY_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/lara/lib",
+					"$(SRCROOT)/vendor/uvc/lib",
 				);
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",
 					"IOKit",
+					"-framework",
+					"CoreFoundation",
 					"-lcompression",
+					"-luvc",
+					"-ljpeg",
+					"-lusb-1.0",
 				);
 				MARKETING_VERSION = 2.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.roooot.lara;
