@@ -9,6 +9,7 @@
 
 import SwiftUI
 import UIKit
+import Combine
 
 struct MainHomeView: View {
     @ObservedObject var mgr: laramgr
@@ -18,6 +19,7 @@ struct MainHomeView: View {
     @AppStorage("selectedMethod") private var selectedMethod: method = .hybrid
     @State private var breathe = false
     @State private var showUSBConsole = false
+    @State private var showUSBCamera = false
     @AppStorage("usbprobeScript") private var usbprobeScript: String = "# USB Console: one command per line, # comments. Output goes to Logs.\n# Type 'help' for the command list.\nprobe\n"
 
     init(mgr: laramgr) {
@@ -140,6 +142,9 @@ struct MainHomeView: View {
         }
         .sheet(isPresented: $showUSBConsole) {
             USBScriptConsoleView(script: $usbprobeScript)
+        }
+        .sheet(isPresented: $showUSBCamera) {
+            USBCameraView()
         }
     }
 
@@ -368,6 +373,14 @@ struct MainHomeView: View {
                         .padding(.vertical, 6)
                 }
                 .laraGlassButton()
+                Button {
+                    showUSBCamera = true
+                } label: {
+                    Label("USB Camera", systemImage: "video")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .laraGlassButton()
             }
             .transition(.opacity.combined(with: .move(edge: .bottom)))
         case .failed:
@@ -576,6 +589,96 @@ private struct USBScriptConsoleView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+private struct USBCameraView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var frame: UIImage?
+    @State private var starting = false
+    @State private var status = "Tap Start Camera"
+    private let timer = Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.black)
+                    if let frame {
+                        Image(uiImage: frame)
+                            .resizable()
+                            .interpolation(.medium)
+                            .scaledToFit()
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    } else {
+                        Text(status)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding()
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                HStack(spacing: 12) {
+                    Button {
+                        starting = true
+                        status = "Starting…"
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            let r = usbprobe_preview_start()
+                            DispatchQueue.main.async {
+                                starting = false
+                                status = r == 0 ? "Waiting for frames…" : "Start failed (see Logs)"
+                            }
+                        }
+                    } label: {
+                        Label("Start Camera", systemImage: "video")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(starting)
+
+                    Button {
+                        status = "Stopped"
+                        frame = nil
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            usbprobe_preview_stop()
+                        }
+                    } label: {
+                        Label("Stop", systemImage: "stop.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                }
+                Text("Streams via IOUSBHost.framework; details go to Logs as [usbprobe] fw:...")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .padding()
+            .navigationTitle("USB Camera")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") {
+                        dismiss()
+                    }
+                }
+            }
+            .onReceive(timer) { _ in
+                if let img = usbprobe_latest_frame_image() {
+                    frame = img
+                    if status != "Streaming" {
+                        status = "Streaming"
+                    }
+                }
+            }
+            .onDisappear {
+                DispatchQueue.global(qos: .userInitiated).async {
+                    usbprobe_preview_stop()
                 }
             }
         }
