@@ -3306,10 +3306,21 @@ static int submit_iso_transfer(struct usbi_transfer *itransfer) REQUIRES(itransf
   }
 
   /* schedule for a frame a little in the future */
+  UInt64 frame0 = frame;
   frame += 4;
 
   if (cInterface->frames[transfer->endpoint] && frame < cInterface->frames[transfer->endpoint])
     frame = cInterface->frames[transfer->endpoint];
+
+  fprintf(stdout, "[usbprobe] lusb: iso_submit ep=0x%02x pipe=%u npkts=%u pktlen=%u total=%d interval=%u maxpkt=%u xtype=%u dir=%u speed=%d rawframe=%llu startframe=%llu atTime=%llu prevframes=%llu\n",
+          (unsigned)transfer->endpoint, (unsigned)pipeRef,
+          (unsigned)transfer->num_iso_packets,
+          (unsigned)(transfer->num_iso_packets ? transfer->iso_packet_desc[0].length : 0),
+          (int)transfer->length, (unsigned)pipe_properties.interval, (unsigned)pipe_properties.max_packet_size,
+          (unsigned)pipe_properties.transfer_type, (unsigned)pipe_properties.direction,
+          (int)transfer->dev_handle->dev->speed, (unsigned long long)frame0, (unsigned long long)frame,
+          (unsigned long long)atTime, (unsigned long long)cInterface->frames[transfer->endpoint]);
+  fflush(stdout);
 
   /* publish the submit-side transfer state to darwin_async_io_callback
      (see submit_fence in struct usbi_transfer) */
@@ -3338,6 +3349,9 @@ static int submit_iso_transfer(struct usbi_transfer *itransfer) REQUIRES(itransf
     free (tpriv->isoc_framelist);
     tpriv->isoc_framelist = NULL;
   }
+
+  fprintf(stdout, "[usbprobe] lusb: iso_submit_ret kr=0x%08x nextframes=%llu\n", (unsigned)kresult, (unsigned long long)cInterface->frames[transfer->endpoint]);
+  fflush(stdout);
 
   return darwin_to_libusb (kresult);
 }
