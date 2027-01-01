@@ -82,7 +82,7 @@ static usbi_mutex_t darwin_cached_devices_mutex = USBI_MUTEX_INITIALIZER;
 static struct list_head darwin_cached_devices GUARDED_BY(darwin_cached_devices_mutex);
 static int init_count GUARDED_BY(darwin_cached_devices_mutex);
 
-static const char *darwin_device_class = "IOUSBDevice";
+static const char *darwin_device_class = "IOUSBHostDevice";
 
 uint32_t libusb_testonly_fake_running_version __attribute__ ((visibility ("hidden")));
 uint32_t libusb_testonly_using_running_interface_version __attribute__ ((visibility ("hidden")));

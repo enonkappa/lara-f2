@@ -518,6 +518,7 @@
 					"$(SRCROOT)/lara",
 					"$(SRCROOT)/lara/kexploit",
 					"$(SRCROOT)/vendor/uvc/include",
+					"$(SRCROOT)/vendor/libusb/libusb",
 				);
 				INFOPLIST_FILE = lara/Info.plist;
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
@@ -584,6 +585,7 @@
 					"$(SRCROOT)/lara",
 					"$(SRCROOT)/lara/kexploit",
 					"$(SRCROOT)/vendor/uvc/include",
+					"$(SRCROOT)/vendor/libusb/libusb",
 				);
 				INFOPLIST_FILE = lara/Info.plist;
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
