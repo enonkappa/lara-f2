@@ -3319,7 +3319,7 @@ static int submit_iso_transfer(struct usbi_transfer *itransfer) REQUIRES(itransf
           (int)transfer->length, (unsigned)pipe_properties.interval, (unsigned)pipe_properties.max_packet_size,
           (unsigned)pipe_properties.transfer_type, (unsigned)pipe_properties.direction,
           (int)transfer->dev_handle->dev->speed, (unsigned long long)frame0, (unsigned long long)frame,
-          (unsigned long long)atTime, (unsigned long long)cInterface->frames[transfer->endpoint]);
+          (unsigned long long)atTime.lo, (unsigned long long)cInterface->frames[transfer->endpoint]);
   fflush(stdout);
 
   /* publish the submit-side transfer state to darwin_async_io_callback
