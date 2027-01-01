@@ -17,6 +17,8 @@ struct MainHomeView: View {
     @AppStorage("skipSavedTweaksOnTap") private var skipReapply: Bool = false
     @AppStorage("selectedMethod") private var selectedMethod: method = .hybrid
     @State private var breathe = false
+    @State private var showUSBConsole = false
+    @AppStorage("usbprobeScript") private var usbprobeScript: String = "# USB Console: one command per line, # comments. Output goes to Logs.\n# Type 'help' for the command list.\nprobe\n"
 
     init(mgr: laramgr) {
         self.mgr = mgr
@@ -135,6 +137,9 @@ struct MainHomeView: View {
             if newStage != .idle {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
             }
+        }
+        .sheet(isPresented: $showUSBConsole) {
+            USBScriptConsoleView(script: $usbprobeScript)
         }
     }
 
@@ -355,6 +360,14 @@ struct MainHomeView: View {
                         .padding(.vertical, 6)
                 }
                 .laraGlassButton()
+                Button {
+                    showUSBConsole = true
+                } label: {
+                    Label("USB Console", systemImage: "terminal")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .laraGlassButton()
             }
             .transition(.opacity.combined(with: .move(edge: .bottom)))
         case .failed:
@@ -509,5 +522,62 @@ private struct TitleTapButtonStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.965 : 1.0)
             .opacity(configuration.isPressed ? 0.88 : 1.0)
             .animation(.spring(response: 0.3, dampingFraction: 0.72), value: configuration.isPressed)
+    }
+}
+
+private struct USBScriptConsoleView: View {
+    @Binding var script: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var running = false
+
+    private static let defaultScript = "# USB Console: one command per line, # comments. Output goes to Logs.\n# Type 'help' for the command list.\nprobe\n"
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Commands run in lara's process; output appears in the Logs view. One command per line, '#' starts a comment.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                TextEditor(text: $script)
+                    .font(.system(.footnote, design: .monospaced))
+                    .autocorrectionDisabled(true)
+                    .textInputAutocapitalization(.never)
+                    .padding(6)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Color(UIColor.secondarySystemBackground)))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.3), lineWidth: 1))
+                HStack {
+                    Button("Default Script") {
+                        script = Self.defaultScript
+                    }
+                    Spacer()
+                    Button {
+                        running = true
+                        let s = script
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            usbprobe_run_script(s)
+                            DispatchQueue.main.async {
+                                running = false
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if running {
+                                ProgressView().controlSize(.small)
+                            }
+                            Label("Run", systemImage: "play.fill")
+                        }
+                    }
+                    .disabled(running)
+                }
+            }
+            .padding()
+            .navigationTitle("USB Console")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+        }
     }
 }
