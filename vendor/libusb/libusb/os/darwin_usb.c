@@ -2298,13 +2298,32 @@ static IOReturn darwin_get_interface (usb_device_t darwin_device, uint8_t ifc, i
   if (kresult != kIOReturnSuccess)
     return kresult;
 
+  int fallback_index = 0;
   while ((*usbInterfacep = IOIteratorNext(interface_iterator))) {
     /* find the interface number */
+    bInterfaceNumber = 0xff;
     ret = get_ioregistry_value_number (*usbInterfacep, CFSTR("bInterfaceNumber"), kCFNumberSInt8Type,
                                        &bInterfaceNumber);
 
-    if (ret && bInterfaceNumber == ifc) {
-      break;
+    if (ret) {
+      if (bInterfaceNumber == ifc)
+        break;
+    } else {
+      /* Sandbox denies iokit-get-properties. Derive the interface number
+         from the registry path suffix (@0, @1, ...) or iterator order. */
+      io_string_t path = {0};
+      int path_num = -1;
+      if (IORegistryEntryGetPath(*usbInterfacep, kIOServicePlane, path) == KERN_SUCCESS) {
+        char *at = strrchr(path, '@');
+        if (at)
+          path_num = (int)strtol(at + 1, NULL, 16);
+      }
+      fprintf(stdout, "[usbprobe] lusb: iface obj idx=%d path_num=%d want=%u path=\"%s\"\n",
+              fallback_index, path_num, (unsigned)ifc, path);
+      fflush(stdout);
+      if (path_num == (int)ifc || (path_num < 0 && fallback_index == (int)ifc))
+        break;
+      fallback_index++;
     }
 
     (void) IOObjectRelease (*usbInterfacep);
