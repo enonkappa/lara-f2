@@ -629,7 +629,7 @@ private struct USBScriptConsoleView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var running = false
 
-    static let defaultScript = "# USB Console (v28): check device lifetime/bus stability across stream.\nfwclose\nfwopen 3\nfwservices\nuvcinfo\nfwcommit 1 200000 256 192 1024\nfwstart 32 1024 256 192 4\nsleep 3000\nfwservices\nfwstop\nfwsync 8 1024 1\nsavepng\n"
+    static let defaultScript = "# USB Console (v29): open alt 3, commit UVC, start stream + auto-arm XH09 after 2s settle.\nfwclose\nfwopen 3\nfwcommit 1 200000 256 192 1024\nfwstart 32 1024 256 192 4\n"
 
     var body: some View {
         NavigationStack {
