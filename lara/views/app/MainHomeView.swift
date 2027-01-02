@@ -629,7 +629,7 @@ private struct USBScriptConsoleView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var running = false
 
-    static let defaultScript = "# USB Console (v31): full XH09 bring-up (UVC settle 2s -> vendor arm -> full UVC reopen).\nfwlive\n"
+    static let defaultScript = "# USB Console (v32): XH09 bring-up using native transactionList ISO (fwiso 1 selects legacy A/B).\nfwlive\n"
 
     var body: some View {
         NavigationStack {
