@@ -629,7 +629,7 @@ private struct USBScriptConsoleView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var running = false
 
-    static let defaultScript = "# USB Console (v18): open via swizzled IOUSBHost, commit UVC, 8-packet ISO test.\n# Plug in webcam, wait 3-5s, tap Run. Logs are saved to Documents/usbprobe_log.txt\n# Tip: 'swztest' tests swizzles only (no KRW). 'help' lists commands.\nfwopen 3\nfwcommit 1 200000 256 192 1024\nfwtest 8 1024\n"
+    static let defaultScript = "# USB Console (v26): open alt 3 (1024B), commit UVC maxp=1024, 8-packet ISO test.\n# Tip: 'usbprobe_preview_start' via USB Camera button streams live with contiguous frame scheduling.\nfwopen 3\nfwcommit 1 200000 256 192 1024\nfwtest 8 1024\n"
 
     var body: some View {
         NavigationStack {
@@ -685,8 +685,28 @@ private struct USBCameraView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var frame: UIImage?
     @State private var starting = false
-    @State private var status = "Tap Start Camera"
+    @State private var status = "Starting…"
     private let timer = Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()
+
+    private func startStream(restart: Bool) {
+        guard !starting else { return }
+        starting = true
+        status = "Starting…"
+        DispatchQueue.global(qos: .userInitiated).async {
+            if restart {
+                usbprobe_preview_stop()
+            }
+            let r = usbprobe_preview_start()
+            DispatchQueue.main.async {
+                starting = false
+                if r != 0 {
+                    status = "Start failed (see Logs)"
+                } else if frame == nil {
+                    status = "Waiting for frames…"
+                }
+            }
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -700,6 +720,17 @@ private struct USBCameraView: View {
                             .interpolation(.medium)
                             .scaledToFit()
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        VStack {
+                            Spacer()
+                            Text(status)
+                                .font(.caption2)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(.black.opacity(0.6))
+                                .foregroundStyle(.white)
+                                .clipShape(Capsule())
+                                .padding(.bottom, 8)
+                        }
                     } else {
                         Text(status)
                             .font(.footnote)
@@ -711,21 +742,23 @@ private struct USBCameraView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 HStack(spacing: 12) {
                     Button {
-                        starting = true
-                        status = "Starting…"
-                        DispatchQueue.global(qos: .userInitiated).async {
-                            let r = usbprobe_preview_start()
-                            DispatchQueue.main.async {
-                                starting = false
-                                status = r == 0 ? "Waiting for frames…" : "Start failed (see Logs)"
-                            }
-                        }
+                        startStream(restart: true)
                     } label: {
-                        Label("Start Camera", systemImage: "video")
+                        Label("Restart", systemImage: "video")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(starting)
+
+                    Button {
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            usbprobe_save_latest_png()
+                        }
+                    } label: {
+                        Label("Save PNG", systemImage: "square.and.arrow.down")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
 
                     Button {
                         status = "Stopped"
@@ -739,8 +772,8 @@ private struct USBCameraView: View {
                     }
                     .buttonStyle(.bordered)
                 }
-                Text("Streams via IOUSBHost.framework; details go to Logs as [usbprobe] fw:...")
-                    .font(.footnote)
+                Text("Auto-starts alt 3 (256×192@50). Save PNG writes Documents/usbprobe_frame.png (view in Files → lara).")
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
@@ -754,12 +787,13 @@ private struct USBCameraView: View {
                     }
                 }
             }
+            .onAppear {
+                startStream(restart: false)
+            }
             .onReceive(timer) { _ in
                 if let img = usbprobe_latest_frame_image() {
                     frame = img
-                    if status != "Streaming" {
-                        status = "Streaming"
-                    }
+                    status = "Streaming"
                 }
             }
             .onDisappear {
