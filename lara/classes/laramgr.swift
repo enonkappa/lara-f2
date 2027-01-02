@@ -216,6 +216,7 @@ final class laramgr: ObservableObject {
         log = ""
         print("[run] starting exploit")
         fflush(stdout)
+        usbprobe_note("laramgr.run start (ds_run on GCD userInitiated)")
         
         ds_set_log_callback { messageCStr in
             guard let messageCStr else { return }
@@ -259,6 +260,7 @@ final class laramgr: ObservableObject {
             runSignal.signal()
             
             DispatchQueue.main.async {
+                usbprobe_note("laramgr.run main completion block entered")
                 guard let self else { return }
                 if self.dsRunSignal === runSignal { self.dsRunSignal = nil }
                 self.dsrunning = false
@@ -283,6 +285,7 @@ final class laramgr: ObservableObject {
                     globallogger.log(String(format: "(ds) kernel_base:  0x%llx", self.kernbase))
                     globallogger.log(String(format: "(ds) kernel_slide: 0x%llx", self.kernslide))
                     globallogger.divider()
+                    usbprobe_note("laramgr.run exploit success logged; entering carrier resume check")
                     if !self.sceneIsActive {
                         // The carrier was suspended (or refused setup) while
                         // backgrounded; allow the foreground path to restore it.
@@ -308,7 +311,9 @@ final class laramgr: ObservableObject {
                     globallogger.divider()
                 }
                 self.dsprogress = 1.0
+                usbprobe_note("laramgr.run calling user completion")
                 completion?(success)
+                usbprobe_note("laramgr.run user completion returned")
                 if let reason = self.pendingTeardownReason {
                     let pendingCompletion = self.pendingTeardownCompletion
                     let pendingReinit = self.pendingTeardownReinitAfter
@@ -464,6 +469,8 @@ final class laramgr: ObservableObject {
 
     private func performLifecycleTeardown(reason: String, completion: (() -> Void)? = nil,
                                           reinitAfter: Bool = true, waitSeconds: Double = 3.0) {
+        usbprobe_emergency_restore()
+        "lifecycle performLifecycleTeardown reason=\(reason)".withCString { usbprobe_note($0) }
         guard !lifecycleTeardownInFlight else {
             completion?()
             return
@@ -546,6 +553,8 @@ final class laramgr: ObservableObject {
     }
 
     func terminateForLifecycle() {
+        usbprobe_emergency_restore()
+        usbprobe_note("lifecycle terminateForLifecycle (willTerminate)")
         sceneIsActive = false
         sceneResume.invalidate()
         bumpLifecycleGeneration()
@@ -591,6 +600,8 @@ final class laramgr: ObservableObject {
     // parked thread (immediate reboot, #94 v1.0.30 log).  Foreground only
     // reinitializes RemoteCall; ds_run() is never rerun.
     func suspendForBackground(completion: @escaping () -> Void) {
+        usbprobe_emergency_restore()
+        "lifecycle suspendForBackground dsready=\(dsready)".withCString { usbprobe_note($0) }
         // An active → inactive change can arrive before the first cleanup
         // finishes. Record the latest scene even when that cleanup is enough.
         sceneIsActive = false

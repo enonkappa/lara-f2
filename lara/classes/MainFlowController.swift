@@ -360,6 +360,7 @@ final class MainFlowController: ObservableObject {
             return
         }
 
+        usbprobe_note("flow beginExploit start")
         setPhase(.exploit, status: L("Exploiting…"))
         appendLog("Starting exploit…")
         offsets_init()
@@ -395,6 +396,7 @@ final class MainFlowController: ObservableObject {
                      onTimeout: { self.fail(L("System initialization timed out")) })
                 return
             }
+            usbprobe_note("flow beginSystem -> vfsinit start")
             setPhase(.vfs, status: L("Initializing system…"))
             appendLog("Initializing VFS…")
             mgr.vfsinit { [weak self] ok in
@@ -419,6 +421,7 @@ final class MainFlowController: ObservableObject {
                      onTimeout: { self.fail(L("System initialization timed out")) })
                 return
             }
+            usbprobe_note("flow beginSystem -> sbxescape start")
             setPhase(.sbx, status: L("Escaping sandbox…"))
             appendLog("Escaping sandbox…")
             mgr.sbxescape { [weak self] ok in
@@ -478,6 +481,7 @@ final class MainFlowController: ObservableObject {
                 }
                 return
             }
+            "flow beginRemoteCall attempt=\(attempt)".withCString { usbprobe_note($0) }
             self.setPhase(.rc, status: attempt > 1 ? L("Retrying RemoteCall…") : L("Initializing RemoteCall…"))
             if attempt == 1 { self.appendLog("Initializing RemoteCall…") }
             mgr.rcinit(process: "SpringBoard", migbypass: false) { [weak self] ok in
@@ -546,6 +550,7 @@ final class MainFlowController: ObservableObject {
         stage = .done
         progress = 1.0
         statusText = L("All done!")
+        usbprobe_note("flow finishFlow -> All done!")
         needsRespring = summary?.needsRespring ?? false
         if let summary {
             var parts: [String] = []

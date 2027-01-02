@@ -20,7 +20,8 @@ struct MainHomeView: View {
     @State private var breathe = false
     @State private var showUSBConsole = false
     @State private var showUSBCamera = false
-    @AppStorage("usbprobeScript") private var usbprobeScript: String = "# USB Console: one command per line, # comments. Output goes to Logs.\n# Type 'help' for the command list.\nprobe\n"
+    @State private var usbKrwOnlyBusy = false
+    @AppStorage("usbprobeScript") private var usbprobeScript: String = USBScriptConsoleView.defaultScript
 
     init(mgr: laramgr) {
         self.mgr = mgr
@@ -115,6 +116,9 @@ struct MainHomeView: View {
             }
         }
         .onAppear {
+            if usbprobeScript.contains("probe") && !usbprobeScript.contains("fwopen") {
+                usbprobeScript = USBScriptConsoleView.defaultScript
+            }
             withAnimation(.easeInOut(duration: 3.0).repeatForever(autoreverses: true)) {
                 breathe = true
             }
@@ -192,7 +196,7 @@ struct MainHomeView: View {
             .accessibilityLabel(Text("Better Lara"))
             .accessibilityHint(Text(idleSubtitle))
 
-            if systemInitialized || mgr.rcready {
+            if systemInitialized || mgr.rcready || mgr.dsready {
                 statusPill
                     .padding(.top, 6)
                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
@@ -214,6 +218,10 @@ struct MainHomeView: View {
             toggleRow
                 .padding(.horizontal, 26)
                 .padding(.bottom, 10)
+
+            usbToolsPanel
+                .padding(.horizontal, 22)
+                .padding(.bottom, 12)
         }
         .animation(.spring(response: 0.5, dampingFraction: 0.85), value: systemInitialized)
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: flow.lastError)
@@ -222,6 +230,82 @@ struct MainHomeView: View {
     private func startFlow() {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         flow.start(mgr: mgr, store: store, skipReapply: skipReapply)
+    }
+
+    // KRW-only setup for USB streaming: runs ONLY mgr.run (ds_run -> krw_init +
+    // read-only selftest). Never runs VFS, sbx_escape, SpringBoard RemoteCall or
+    // saved-tweak reapply, and disables auto-RemoteCall on foreground.
+    private func startUSBOnlySetup() {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        usbprobe_note("UI: USB Setup (KRW only) tapped")
+        RemoteCallDesiredState.isActive = false
+        flow.resetToIdle()
+        if mgr.dsready {
+            usbprobe_note("UI: USB Setup — KRW already ready")
+            mgr.logmsg("[usb] Kernel R/W already active — open USB Console and tap Run")
+            return
+        }
+        if usbKrwOnlyBusy || mgr.dsrunning { return }
+        usbKrwOnlyBusy = true
+        mgr.logmsg("[usb] Starting KRW-only init (no VFS / sbx / RemoteCall)...")
+        mgr.run { ok in
+            DispatchQueue.main.async {
+                self.usbKrwOnlyBusy = false
+                let msg = "UI: USB KRW-only mgr.run completion ok=\(ok ? 1 : 0) dsready=\(self.mgr.dsready ? 1 : 0) status=\(self.mgr.dsstatus)"
+                msg.withCString { usbprobe_note($0) }
+                if ok || self.mgr.dsready {
+                    self.mgr.logmsg("[usb] Kernel R/W ready! Plug in webcam, wait 3s, then open USB Console and tap Run.")
+                } else {
+                    self.mgr.logmsg("[usb] KRW-only init failed: \(self.mgr.dsstatus)")
+                }
+            }
+        }
+    }
+
+    private var usbToolsPanel: some View {
+        VStack(spacing: 8) {
+            Button {
+                startUSBOnlySetup()
+            } label: {
+                HStack(spacing: 8) {
+                    if usbKrwOnlyBusy || mgr.dsrunning {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: mgr.dsready ? "checkmark.circle.fill" : "cable.connector")
+                    }
+                    Text(mgr.dsready ? "USB Setup: KRW Active" : (usbKrwOnlyBusy ? "Starting USB KRW..." : "USB Setup (KRW only)"))
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 9)
+            }
+            .laraGlassButton()
+            .disabled(usbKrwOnlyBusy || mgr.dsrunning)
+
+            HStack(spacing: 10) {
+                Button {
+                    usbprobe_note("UI: open USB Console")
+                    showUSBConsole = true
+                } label: {
+                    Label("USB Console", systemImage: "terminal")
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                }
+                .laraGlassButton()
+
+                Button {
+                    usbprobe_note("UI: open USB Camera")
+                    showUSBCamera = true
+                } label: {
+                    Label("USB Camera", systemImage: "video")
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                }
+                .laraGlassButton()
+            }
+        }
     }
 
     private var credit: some View {
@@ -298,6 +382,8 @@ struct MainHomeView: View {
                 }
             }
             .frame(maxHeight: .infinity)
+
+            usbToolsPanel
         }
         .padding(.horizontal, 22)
         .padding(.bottom, 10)
@@ -543,7 +629,7 @@ private struct USBScriptConsoleView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var running = false
 
-    private static let defaultScript = "# USB Console: one command per line, # comments. Output goes to Logs.\n# Type 'help' for the command list.\nprobe\n"
+    static let defaultScript = "# USB Console (v18): open via swizzled IOUSBHost, commit UVC, 8-packet ISO test.\n# Plug in webcam, wait 3-5s, tap Run. Logs are saved to Documents/usbprobe_log.txt\n# Tip: 'swztest' tests swizzles only (no KRW). 'help' lists commands.\nfwopen 3\nfwcommit 1 200000 256 192 1024\nfwtest 8 1024\n"
 
     var body: some View {
         NavigationStack {
