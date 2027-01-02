@@ -6,7 +6,7 @@ on:
     branches: [ uvc-probe ]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -26,8 +26,13 @@ jobs:
       - name: show xcode version
         run: xcodebuild -version
 
-      - name: install ldid
-        run: brew install ldid
+      - name: check ldid
+        run: |
+          if command -v ldid >/dev/null 2>&1; then
+            ldid -v
+          else
+            echo "ldid not preinstalled - build_ipa.sh will use the codesign fallback"
+          fi
 
       - name: build unsigned ipa
         run: |
@@ -40,12 +45,28 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist" || true
           /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist" || true
 
+      - name: compute sha256
+        if: success()
+        run: |
+          shasum -a 256 build/lara.ipa | awk '{print $1}' > build/lara.ipa.sha256
+          cat build/lara.ipa.sha256
+
+      - name: publish release (uvc-probe)
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view uvc-probe -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create uvc-probe -R "$GITHUB_REPOSITORY" --prerelease --title "uvc-probe" --notes "Automated uvc-probe builds"
+          gh release upload uvc-probe build/lara.ipa build/lara.ipa.sha256 build/xcodebuild.log -R "$GITHUB_REPOSITORY" --clobber
+
       - name: upload probe ipa
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: lara-f2-uvc-probe-ipa
           if-no-files-found: warn
           path: |
             build/lara.ipa
+            build/lara.ipa.sha256
             build/xcodebuild.log
