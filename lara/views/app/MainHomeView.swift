@@ -629,7 +629,7 @@ private struct USBScriptConsoleView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var running = false
 
-    static let defaultScript = "# USB Console (v30): sweep alts 1..4 with UVC COMMIT at alt 0 then sync ISO tests.\nfwclose\nfwopen 3\nfwsweep\n"
+    static let defaultScript = "# USB Console (v31): full XH09 bring-up (UVC settle 2s -> vendor arm -> full UVC reopen).\nfwlive\n"
 
     var body: some View {
         NavigationStack {
